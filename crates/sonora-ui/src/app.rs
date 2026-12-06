@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::history::{DEFAULT_LIMIT, History};
 use crate::layout::{HIGH_PITCH, LOW_PITCH};
 use crate::piano_roll::{RollAction, RollState};
-use crate::theme::{self, ThemeMode};
+use crate::theme::{self, FONT_XS, ThemeMode};
 use crate::titlebar::{Menu, title_bar};
 use crate::track_list::{TrackAction, TrackView, track_list};
 use crate::transport::TransportState;
@@ -38,6 +38,7 @@ pub struct SonoraApp {
     last_playing: bool,
     last_voices: u32,
     playhead_bars: f32,
+    playhead_visual: f32,
     ticker_started: bool,
     want_playing: bool,
     row_h: f32,
@@ -49,11 +50,14 @@ pub struct SonoraApp {
     rename_buffer: String,
     add_menu_open: bool,
     track_voice_pick: Option<usize>,
+    track_context_menu: Option<usize>,
     snap_to_scale: bool,
     grid_beats: f32,
     roll_view_h: Rc<Cell<f32>>,
     roll_canvas_rect: Rc<Cell<(f32, f32, f32)>>,
     pitch_center_pending: bool,
+    roll_w_last: f32,
+    zoom_user_set: bool,
     open_dropdown: Option<crate::toolbar::Dropdown>,
     voice_panel_open: bool,
     voice_edit: Option<VoiceId>,
@@ -98,7 +102,7 @@ impl SonoraApp {
             scroll_bars: 0.0,
             pitch_scroll: crate::piano_roll::default_pitch_scroll(false, 600.0, 26.0),
             snap_grid: 0.25,
-            theme_mode: ThemeMode::Light,
+            theme_mode: ThemeMode::Dark,
             open_menu: None,
             status: String::from("就绪"),
             dirty: false,
@@ -106,6 +110,7 @@ impl SonoraApp {
             last_playing: false,
             last_voices: 0,
             playhead_bars: 0.0,
+            playhead_visual: 0.0,
             ticker_started: false,
             want_playing: false,
             row_h: 26.0,
@@ -117,11 +122,14 @@ impl SonoraApp {
             rename_buffer: String::new(),
             add_menu_open: false,
             track_voice_pick: None,
+            track_context_menu: None,
             snap_to_scale: false,
             grid_beats: 0.25,
             roll_view_h: Rc::new(Cell::new(0.0)),
             roll_canvas_rect: Rc::new(Cell::new((0.0, 0.0, 0.0))),
             pitch_center_pending: true,
+            roll_w_last: 0.0,
+            zoom_user_set: false,
             open_dropdown: None,
             voice_panel_open: false,
             voice_edit: None,
@@ -499,7 +507,10 @@ impl SonoraApp {
                 self.selected_track = 0;
                 self.scroll_bars = 0.0;
                 self.playhead_bars = 0.0;
+                self.playhead_visual = 0.0;
                 self.pitch_center_pending = true;
+                self.roll_w_last = 0.0;
+                self.zoom_user_set = false;
                 self.want_playing = false;
                 self.play_requested_at = None;
                 self.follow_playhead = true;
@@ -664,6 +675,7 @@ impl SonoraApp {
         self.want_playing = false;
         self.play_requested_at = None;
         self.playhead_bars = 0.0;
+        self.playhead_visual = 0.0;
         self.scroll_bars = 0.0;
         self.follow_playhead = true;
         self.status = "已停止".into();
@@ -672,6 +684,7 @@ impl SonoraApp {
         self.seek_bar(1);
         self.scroll_bars = 0.0;
         self.playhead_bars = 0.0;
+        self.playhead_visual = 0.0;
     }
     fn run_menu_action(&mut self, action: &str, cx: &mut Context<Self>) {
         match action {
@@ -755,7 +768,10 @@ impl SonoraApp {
         self.selected_notes.clear();
         self.scroll_bars = 0.0;
         self.playhead_bars = 0.0;
+        self.playhead_visual = 0.0;
         self.pitch_center_pending = true;
+        self.roll_w_last = 0.0;
+        self.zoom_user_set = false;
         self.want_playing = false;
         self.dirty = false;
         self.send(Command::Stop);
@@ -833,7 +849,7 @@ impl SonoraApp {
             pitch_scroll: self.pitch_scroll,
             row_h: self.row_h,
             grid_beats: self.snap_grid,
-            playhead: self.playhead_bars,
+            playhead: self.playhead_visual,
             color: theme::palette().track_color(idx),
             drums,
             scale_root: self.project.scale.root,
@@ -912,6 +928,7 @@ impl SonoraApp {
             }
             RollAction::Zoom { zoom, scroll } => {
                 self.zoom = crate::piano_roll::clamp_zoom(zoom);
+                self.zoom_user_set = true;
                 self.set_scroll_bars(scroll);
             }
             RollAction::Create {
@@ -1657,6 +1674,13 @@ impl SonoraApp {
                 }
                 self.track_voice_pick = None;
             }
+            TrackAction::OpenContextMenu(i) => {
+                self.selected_track = i.min(self.song().tracks.len().saturating_sub(1));
+                self.selected_notes.clear();
+                let was_open = self.track_context_menu == Some(i);
+                self.close_popups();
+                self.track_context_menu = if was_open { None } else { Some(i) };
+            }
             TrackAction::OpenAddMenu => {
                 let was_open = self.add_menu_open;
                 self.close_popups();
@@ -1674,6 +1698,9 @@ impl SonoraApp {
                 self.status = format!("已添加 {}", self.library.name(id));
             }
         }
+        if !matches!(action, TrackAction::OpenContextMenu(_)) {
+            self.track_context_menu = None;
+        }
         cx.notify();
     }
     fn close_popups(&mut self) {
@@ -1681,6 +1708,7 @@ impl SonoraApp {
         self.open_dropdown = None;
         self.add_menu_open = false;
         self.track_voice_pick = None;
+        self.track_context_menu = None;
     }
     #[allow(dead_code)]
     fn add_track(&mut self, cx: &mut Context<Self>) {
@@ -2107,51 +2135,58 @@ impl SonoraApp {
         div()
             .flex()
             .flex_col()
-            .w(px(180.0))
+            .w(px(SIDE_PANEL_W))
             .flex_shrink_0()
-            .gap(px(10.0))
-            .p(px(10.0))
+            .gap(px(theme::SPACE_2))
+            .p(px(theme::SPACE_2))
             .border_l_1()
             .border_color(theme::border())
             .bg(rgb(p.panel))
+            .child(inspector_section("混响"))
             .child(
                 div()
-                    .text_size(px(9.5))
-                    .text_color(rgb(p.text_faint))
-                    .child("混响"),
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_3))
+                    .p(px(theme::SPACE_2))
+                    .rounded(px(crate::theme::RADIUS_MD))
+                    .bg(rgb(p.card))
+                    .child(side_bar(
+                        "大小",
+                        s.reverb_size,
+                        SideParam::ReverbSize,
+                        Some(handler.clone()),
+                    ))
+                    .child(side_bar(
+                        "阻尼",
+                        s.reverb_damp,
+                        SideParam::ReverbDamp,
+                        Some(handler.clone()),
+                    ))
+                    .child(side_bar(
+                        "湿度",
+                        s.reverb_wet,
+                        SideParam::ReverbWet,
+                        Some(handler.clone()),
+                    )),
             )
-            .child(side_bar(
-                "大小",
-                s.reverb_size,
-                SideParam::ReverbSize,
-                Some(handler.clone()),
-            ))
-            .child(side_bar(
-                "阻尼",
-                s.reverb_damp,
-                SideParam::ReverbDamp,
-                Some(handler.clone()),
-            ))
-            .child(side_bar(
-                "湿度",
-                s.reverb_wet,
-                SideParam::ReverbWet,
-                Some(handler.clone()),
-            ))
-            .child(div().h(px(1.0)).bg(theme::border()))
+            .child(inspector_section("总线"))
             .child(
                 div()
-                    .text_size(px(9.5))
-                    .text_color(rgb(p.text_faint))
-                    .child("总线"),
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_3))
+                    .p(px(theme::SPACE_2))
+                    .rounded(px(crate::theme::RADIUS_MD))
+                    .bg(rgb(p.card))
+                    .child(side_bar(
+                        "音量",
+                        s.master,
+                        SideParam::Master,
+                        Some(handler.clone()),
+                    ))
+                    .child(side_bar("速度", s.bpm, SideParam::Bpm, Some(handler))),
             )
-            .child(side_bar(
-                "音量",
-                s.master,
-                SideParam::Master,
-                Some(handler.clone()),
-            ))
-            .child(side_bar("速度", s.bpm, SideParam::Bpm, Some(handler)))
     }
     fn bottombar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = theme::palette();
@@ -2164,13 +2199,14 @@ impl SonoraApp {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(10.0))
-            .px(px(10.0))
-            .h(px(26.0))
+            .gap(px(theme::SPACE_2))
+            .px(px(theme::SPACE_3))
+            .h(px(BOTTOMBAR_H))
             .flex_shrink_0()
             .border_t_1()
             .border_color(theme::border())
             .bg(rgb(p.panel))
+            .font_features(theme::tabular())
             .child(
                 div()
                     .flex()
@@ -2181,10 +2217,11 @@ impl SonoraApp {
                     .child(meter("L", pl))
                     .child(meter("R", pr)),
             )
-            .child(div().w(px(1.0)).h(px(14.0)).bg(theme::border()))
+            .child(vline())
             .child(
                 div()
-                    .text_size(px(9.5))
+                    .flex_shrink_0()
+                    .text_size(px(FONT_XS))
                     .text_color(rgb(p.text_muted))
                     .child(format!("第 {} 小节", self.last_bar)),
             );
@@ -2207,20 +2244,20 @@ impl SonoraApp {
                         });
                     });
             bar = bar
-                .child(div().w(px(1.0)).h(px(14.0)).bg(theme::border()))
+                .child(vline())
                 .child(
                     div()
                         .id("selection-info")
                         .debug_selector(|| "selection-info".into())
                         .flex_shrink_0()
-                        .text_size(px(9.5))
+                        .text_size(px(FONT_XS))
                         .text_color(rgb(p.text_muted))
                         .child(format!("选中 {} 个", selected.len())),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(9.5))
+                        .text_size(px(FONT_XS))
                         .text_color(rgb(p.text_faint))
                         .child("力度"),
                 )
@@ -2231,21 +2268,50 @@ impl SonoraApp {
                         .debug_selector(|| "selection-velocity".into())
                         .w(px(34.0))
                         .flex_shrink_0()
-                        .text_size(px(9.5))
+                        .text_size(px(FONT_XS))
                         .text_color(rgb(p.text_faint))
                         .child(format!("{:.0}%", velocity * 100.0)),
                 );
         }
         bar = bar
-            .child(div().w(px(1.0)).h(px(14.0)).bg(theme::border()))
+            .child(vline())
             .child(
                 div()
+                    .id("status-text")
+                    .debug_selector(|| "status-text".into())
                     .flex_1()
+                    .min_w_0()
                     .truncate()
-                    .text_size(px(9.5))
+                    .text_size(px(FONT_XS))
                     .text_color(rgb(p.text_faint))
                     .child(self.status.clone()),
-            );
+            )
+            .child(vline())
+            .child({
+                let mut info = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(theme::SPACE_3))
+                    .flex_shrink_0()
+                    .text_size(px(FONT_XS))
+                    .text_color(rgb(p.text_faint))
+                    .child(format!("{} 轨道", self.song().tracks.len()))
+                    .child(format!("{} 音符", self.song().total_notes()))
+                    .child(self.project.scale.name());
+                let undo_len = self.history.undo_len();
+                let redo_len = self.history.redo_len();
+                if undo_len > 0 || redo_len > 0 {
+                    info = info.child(
+                        div()
+                            .id("history-indicator")
+                            .debug_selector(|| "history-indicator".into())
+                            .text_color(rgb(p.text_faint))
+                            .child(format!("↶{undo_len} ↷{redo_len}")),
+                    );
+                }
+                info
+            });
         bar.into_any_element()
     }
     fn sync_transport(&mut self) -> bool {
@@ -2270,6 +2336,11 @@ impl SonoraApp {
             || engine_playing != self.last_playing
             || voices != self.last_voices;
         self.playhead_bars = head;
+        if engine_playing && (head - self.playhead_visual).abs() < 2.0 {
+            self.playhead_visual += (head - self.playhead_visual) * PLAYHEAD_SMOOTHING;
+        } else {
+            self.playhead_visual = head;
+        }
         self.last_bar = bar;
         self.last_playing = engine_playing;
         self.last_voices = voices;
@@ -2338,6 +2409,37 @@ impl Render for SonoraApp {
                     .unwrap_or(false);
                 self.pitch_scroll = crate::piano_roll::default_pitch_scroll(drums, vh, self.row_h);
                 self.pitch_center_pending = false;
+                cx.notify();
+            }
+        }
+        if !self.zoom_user_set {
+            let fit = if self.roll_w_last <= 0.0 {
+                let vw = window.viewport_size().width.as_f32();
+                let est = vw
+                    - crate::track_list::TRACK_PANEL_W
+                    - SIDE_PANEL_W
+                    - crate::layout::KEY_COL_W
+                    - 8.0;
+                (est > 64.0).then_some((est, true))
+            } else {
+                let (_, _, w) = self.roll_canvas_rect.get();
+                let resized = (w - self.roll_w_last).abs() > (self.roll_w_last * 0.05).max(16.0);
+                (w > 64.0 && resized).then_some((w, false))
+            };
+            if let Some((w, first)) = fit {
+                self.roll_w_last = w;
+                let bars = self.song().bars.max(1) as f32;
+                self.zoom = crate::piano_roll::clamp_zoom(bars * crate::layout::DEFAULT_BAR_W / w);
+                if first {
+                    self.scroll_bars = 0.0;
+                } else {
+                    let max = crate::layout::max_scroll_bars(
+                        self.song().bars,
+                        w,
+                        crate::piano_roll::bar_width(w, self.song().bars, self.zoom),
+                    );
+                    self.scroll_bars = self.scroll_bars.clamp(0.0, max);
+                }
                 cx.notify();
             }
         }
@@ -2468,18 +2570,13 @@ impl Render for SonoraApp {
             renaming: track_renaming,
             rename_buffer,
             voice_pick: self.track_voice_pick,
+            context_menu: self.track_context_menu,
         };
         let tracks = track_list(track_state).on_action(on_track);
         let roll = crate::piano_roll::piano_roll(roll_state)
             .on_action(on_roll)
             .view_h_cell(self.roll_view_h.clone())
             .canvas_rect_cell(self.roll_canvas_rect.clone());
-        let status_text = self.status.clone();
-        let note_total = self.song().total_notes();
-        let track_total = self.song().tracks.len();
-        let scale_name = self.project.scale.name();
-        let undo_len = self.history.undo_len();
-        let redo_len = self.history.redo_len();
         let weak_keys = weak.clone();
         let focus = self.focus.clone();
         let root = div()
@@ -2629,7 +2726,8 @@ impl Render for SonoraApp {
         let has_popup = self.open_menu.is_some()
             || self.open_dropdown.is_some()
             || self.add_menu_open
-            || self.track_voice_pick.is_some();
+            || self.track_voice_pick.is_some()
+            || self.track_context_menu.is_some();
         if has_popup || self.bpm_editing {
             let weak_popup = weak.clone();
             root = root.on_mouse_down(gpui::MouseButton::Left, move |_ev, _window, cx| {
@@ -2642,57 +2740,32 @@ impl Render for SonoraApp {
                 });
             });
         }
-        let mut content = div().flex().flex_row().flex_1().min_h_0();
+        let mut left = div()
+            .flex()
+            .flex_col()
+            .w(px(crate::track_list::TRACK_PANEL_W))
+            .flex_shrink_0()
+            .min_h_0()
+            .child(div().flex_1().min_h_0().child(tracks));
         if let Some(wave) = wave {
-            content = content.child(wave);
+            left = left.child(
+                div()
+                    .h(px(WAVE_MONITOR_H))
+                    .flex_shrink_0()
+                    .min_h_0()
+                    .child(wave),
+            );
         }
+        let mut content = div().flex().flex_row().flex_1().min_h_0();
         content = content
-            .child(tracks)
+            .child(left)
             .child(div().flex().flex_col().flex_1().min_w_0().child(roll))
             .child(side);
         let root = root
             .child(bar)
             .child(toolbar)
             .child(content)
-            .child(bottom)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .h(px(crate::layout::STATUSBAR_H))
-                    .flex_shrink_0()
-                    .px(px(10.0))
-                    .gap(px(12.0))
-                    .bg(rgb(p.panel))
-                    .border_t_1()
-                    .border_color(theme::border())
-                    .text_size(px(10.0))
-                    .text_color(rgb(p.text_faint))
-                    .child(div().truncate().child(status_text))
-                    .child({
-                        let mut info = div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(12.0))
-                            .child(format!("{track_total} 轨道"))
-                            .child(format!("{note_total} 音符"))
-                            .child(scale_name);
-                        if undo_len > 0 || redo_len > 0 {
-                            info = info.child(
-                                div()
-                                    .id("history-indicator")
-                                    .debug_selector(|| "history-indicator".into())
-                                    .text_color(rgb(p.text_faint))
-                                    .child(format!("↶{undo_len} ↷{redo_len}")),
-                            );
-                        }
-                        info
-                    }),
-            );
+            .child(bottom);
         if self.voice_panel_open {
             let on_voice = {
                 let weak = weak.clone();
@@ -2842,6 +2915,14 @@ impl SonoraApp {
     }
     pub fn debug_status(&self) -> &str {
         &self.status
+    }
+
+    pub fn debug_open_track_context_menu(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.handle_track(TrackAction::OpenContextMenu(i), cx);
+    }
+
+    pub fn debug_track_context_menu(&self) -> Option<usize> {
+        self.track_context_menu
     }
     pub fn debug_undo_len(&self) -> usize {
         self.history.undo_len()
@@ -3177,6 +3258,15 @@ mod tests {
         assert!((a2 / a1 - 2.0).abs() < 1e-5);
     }
     #[test]
+    fn note_at_beats_keeps_fractional_beat_within_bar() {
+        let n = note_at_beats(3.5, 60, 1.0, 0.8);
+        assert_eq!(n.bar, 1);
+        assert!((n.beat - 4.5).abs() < 1e-5, "beat 不应被压回 4.0，实际 {}", n.beat);
+        assert!((n.start_beats() - 3.5).abs() < 1e-5);
+        let n = note_at_beats(4.0, 60, 1.0, 0.8);
+        assert_eq!((n.bar, n.beat), (2, 1.0));
+    }
+    #[test]
     fn transport_state_reads_song() {
         let a = app();
         let s = a.transport_state();
@@ -3399,11 +3489,13 @@ mod tests {
         a.open_dropdown = Some(crate::toolbar::Dropdown::Mode);
         a.add_menu_open = true;
         a.track_voice_pick = Some(1);
+        a.track_context_menu = Some(0);
         a.close_popups();
         assert!(a.open_menu.is_none(), "标题栏菜单应收起");
         assert!(a.open_dropdown.is_none(), "下拉框应收起");
         assert!(!a.add_menu_open, "添加乐器浮层应收起");
         assert!(a.track_voice_pick.is_none(), "音色挑选浮层应收起");
+        assert!(a.track_context_menu.is_none(), "右键菜单应收起");
     }
     #[test]
     fn opening_one_popup_closes_the_others() {
@@ -3517,6 +3609,14 @@ mod tests {
 
 pub const GRID_OPTIONS: [f32; 6] = [1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125];
 
+pub const BOTTOMBAR_H: f32 = 26.0;
+
+pub const WAVE_MONITOR_H: f32 = 148.0;
+
+pub const SIDE_PANEL_W: f32 = 208.0;
+
+pub const PLAYHEAD_SMOOTHING: f32 = 0.35;
+
 pub const BPM_MIN: f32 = 40.0;
 pub const BPM_MAX: f32 = 160.0;
 
@@ -3613,6 +3713,15 @@ impl SideParam {
     }
 }
 
+fn inspector_section(label: &'static str) -> impl IntoElement {
+    let p = theme::palette();
+    div()
+        .pt(px(theme::SPACE_2))
+        .text_size(px(10.0))
+        .text_color(rgb(p.text_faint))
+        .child(label)
+}
+
 fn side_bar(
     label: &'static str,
     value: f32,
@@ -3631,14 +3740,15 @@ fn side_bar(
     div()
         .flex()
         .flex_col()
-        .gap(px(3.0))
+        .gap(px(4.0))
+        .font_features(theme::tabular())
         .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .text_size(px(9.5))
+                .text_size(px(10.0))
                 .text_color(rgb(p.text_muted))
                 .child(label)
                 .child(
@@ -3663,7 +3773,7 @@ fn note_at_beats(start_beats: f32, midi: u8, len: f32, vel: f32) -> Note {
     let beat = start_beats - (bar.saturating_sub(1)) as f32 * 4.0 + 1.0;
     Note {
         bar,
-        beat: beat.clamp(1.0, 4.0),
+        beat,
         midi,
         len,
         vel,
@@ -3676,8 +3786,11 @@ fn intervals_overlap(a: &Note, b: &Note) -> bool {
     a_start < b_start + b.len - 1e-4 && b_start < a_start + a.len - 1e-4
 }
 
-fn meter(label: &'static str, value: f32) -> impl IntoElement {
-    let p = theme::palette();
+fn vline() -> gpui::Div {
+    div().w(px(1.0)).h(px(14.0)).bg(theme::border())
+}
+
+fn meter(label: &'static str, value: f32) -> impl IntoElement {    let p = theme::palette();
     let v = value.clamp(0.0, 1.0);
     let col = if v > 0.92 {
         rgb(p.danger)

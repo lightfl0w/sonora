@@ -40,6 +40,13 @@ fn click_element(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
+fn open_track_menu(cx: &mut VisualTestContext, app: &Entity<SonoraApp>, i: usize) {
+    cx.update(|_window, app_cx| {
+        app.update(app_cx, |this, cx| this.debug_open_track_context_menu(i, cx));
+    });
+    cx.run_until_parked();
+}
+
 fn click_outside(cx: &mut VisualTestContext) {
     click(cx, 700.0, 500.0);
 }
@@ -164,24 +171,53 @@ fn add_menu_opens_toggles_and_adds_voice(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn voice_pick_opens_toggles_and_picks(cx: &mut gpui::TestAppContext) {
     let (app, cx) = setup(cx);
+    open_track_menu(cx, &app, 0);
     click_element(cx, "vsel0");
     assert_eq!(
         cx.read_entity(&app, |a, _| a.debug_voice_pick()),
         Some(0),
-        "点「音」应展开音色挑选浮层"
+        "右键菜单里点「选择音色」应展开音色挑选浮层"
     );
-    click_element(cx, "vsel0");
-    assert_eq!(
-        cx.read_entity(&app, |a, _| a.debug_voice_pick()),
-        None,
-        "再点一次「音」应收起浮层"
-    );
-    click_element(cx, "vsel0");
     click_element(cx, "voice-menu-0-0");
     assert_eq!(
         cx.read_entity(&app, |a, _| a.debug_voice_pick()),
         None,
         "选中音色后应自动收起"
+    );
+}
+
+#[gpui::test]
+fn track_context_menu_toggles(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = setup(cx);
+    open_track_menu(cx, &app, 0);
+    assert_eq!(
+        cx.read_entity(&app, |a, _| a.debug_track_context_menu()),
+        Some(0),
+        "右键轨道应展开上下文菜单"
+    );
+    open_track_menu(cx, &app, 0);
+    assert_eq!(
+        cx.read_entity(&app, |a, _| a.debug_track_context_menu()),
+        None,
+        "再次右键同一轨道应收起"
+    );
+}
+
+#[gpui::test]
+fn track_context_menu_opens_on_right_click(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = setup(cx);
+    let b = cx
+        .debug_bounds("lvl-0")
+        .expect("应有轨道电平元素")
+        .center();
+    cx.simulate_mouse_move(b, None, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_down(b, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_entity(&app, |a, _| a.debug_track_context_menu()),
+        Some(0),
+        "在轨道行上按下右键应打开上下文菜单"
     );
 }
 

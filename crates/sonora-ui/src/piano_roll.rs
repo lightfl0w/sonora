@@ -374,10 +374,16 @@ fn key_column(state: &RollState, view_h: f32) -> impl IntoElement {
         };
         let key_bg = if drums {
             theme::alpha(p.blackkey, p.blackkey_a * 2.5)
-        } else {
+        } else if light_keys {
             theme::alpha(0x000000, 0.0)
+        } else {
+            theme::alpha(0xffffff, 0.035)
         };
-        let black_key_bg = theme::alpha(p.blackkey, if light_keys { 0.86 } else { 0.55 });
+        let black_key_bg = if light_keys {
+            theme::alpha(0x000000, 0.86)
+        } else {
+            theme::alpha(0x000000, 0.42)
+        };
         let mut row = div()
             .relative()
             .h(px(row_h))
@@ -465,7 +471,6 @@ impl RenderOnce for PianoRoll {
         let line_bar = theme::alpha(p.border_base, 0.16);
         let line_beat = theme::alpha(p.border_base, 0.06);
         let line_grid = theme::alpha(p.border_base, 0.02);
-        let gloss = theme::alpha(0xffffff, p.note_gloss);
         let root_mark = theme::alpha(p.track_color(0), 0.75);
         let head = rgb(p.text);
         let faint = rgb(p.text_faint);
@@ -610,32 +615,54 @@ impl RenderOnce for PianoRoll {
                         .get(r.index)
                         .map(|n| n.vel.clamp(0.0, 1.0))
                         .unwrap_or(0.8);
-                    window.paint_quad(gpui::quad(
-                        rect,
-                        px(3.0),
-                        if selected {
-                            theme::alpha(color, 1.0)
-                        } else {
-                            theme::alpha(color, 0.28 + 0.62 * vel)
-                        },
-                        if selected { px(1.5) } else { px(0.0) },
-                        if selected {
-                            rgb(p.text)
-                        } else {
-                            theme::alpha(0x000000, 0.0)
-                        },
-                        gpui::BorderStyle::default(),
-                    ));
-                    if rect.size.height.as_f32() > 5.0 {
-                        window.paint_quad(gpui::fill(
+                    let nalpha = if selected { 1.0 } else { 0.28 + 0.62 * vel };
+                    let radius = px(((row_h - 1.0) / 3.0).clamp(2.0, 4.5));
+                    if selected {
+                        let gr = radius.as_f32() + 1.5;
+                        window.paint_quad(gpui::quad(
                             Bounds::new(
                                 point(
-                                    px(rect.origin.x.as_f32() + 0.5),
-                                    px(rect.origin.y.as_f32() + 0.5),
+                                    px(rect.origin.x.as_f32() - 1.5),
+                                    px(rect.origin.y.as_f32() - 1.5),
                                 ),
-                                size(px((visible_w - 1.0).max(1.0)), px(1.0)),
+                                size(px(visible_w + 3.0), px(rect.size.height.as_f32() + 3.0)),
                             ),
-                            gloss,
+                            px(gr),
+                            theme::alpha(0x000000, 0.0),
+                            px(1.5),
+                            theme::alpha(color, 0.5),
+                            gpui::BorderStyle::default(),
+                        ));
+                    }
+                    let border = if selected { px(1.5) } else { px(0.0) };
+                    let border_color = if selected { rgb(p.text) } else { theme::alpha(0x000000, 0.0) };
+                    if rect.size.height.as_f32() > 5.0 {
+                        window.paint_quad(gpui::quad(
+                            rect,
+                            radius,
+                            gpui::linear_gradient(
+                                180.0,
+                                gpui::linear_color_stop(
+                                    theme::alpha(theme::lighten(color, 0.22), nalpha),
+                                    0.0,
+                                ),
+                                gpui::linear_color_stop(
+                                    theme::alpha(theme::darken(color, 0.28), nalpha),
+                                    1.0,
+                                ),
+                            ),
+                            border,
+                            border_color,
+                            gpui::BorderStyle::default(),
+                        ));
+                    } else {
+                        window.paint_quad(gpui::quad(
+                            rect,
+                            radius,
+                            theme::alpha(color, nalpha),
+                            border,
+                            border_color,
+                            gpui::BorderStyle::default(),
                         ));
                     }
                 }
@@ -754,6 +781,15 @@ impl RenderOnce for PianoRoll {
                         ),
                         head,
                     ));
+                    let oy = b.origin.y.as_f32();
+                    let mut tri = gpui::PathBuilder::fill();
+                    tri.move_to(point(px(hx - 3.5), px(oy)));
+                    tri.line_to(point(px(hx + 3.5), px(oy)));
+                    tri.line_to(point(px(hx), px(oy + 6.0)));
+                    if let Ok(path) = tri.build() {
+                        let head_bg: gpui::Background = head.into();
+                        window.paint_path(path, head_bg);
+                    }
                 }
             },
         );
@@ -763,7 +799,8 @@ impl RenderOnce for PianoRoll {
             .flex_row()
             .w_full()
             .h(px(RULER_H))
-            .overflow_hidden();
+            .overflow_hidden()
+            .font_features(theme::tabular());
         {
             let visible = (bars as f32 / zoom).max(0.001);
             let label_w = (*ruler_w.borrow()).max(1.0);
@@ -960,7 +997,7 @@ impl RenderOnce for PianoRoll {
                     act(
                         RollAction::Create {
                             bar,
-                            beat: beat.clamp(1.0, 4.0),
+                            beat,
                             midi: pitch,
                             len,
                         },
@@ -1125,7 +1162,7 @@ impl RenderOnce for PianoRoll {
                             RollAction::Move {
                                 index,
                                 bar,
-                                beat: beat.clamp(1.0, 4.0),
+                                beat,
                                 midi: pitch,
                             },
                             window,

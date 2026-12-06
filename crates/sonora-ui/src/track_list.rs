@@ -7,7 +7,7 @@ use gpui::{
 use crate::theme::{self, FONT_SM, FONT_XS};
 
 pub const TRACK_PANEL_W: f32 = 200.0;
-pub const TRACK_HEADER_H: f32 = 22.0;
+pub const TRACK_HEADER_H: f32 = 26.0;
 
 #[derive(Clone, Debug)]
 pub struct TrackView {
@@ -33,6 +33,7 @@ pub enum TrackAction {
     OpenAddMenu,
     AddVoice(u32),
     CommitRename,
+    OpenContextMenu(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +46,7 @@ pub struct TrackListState {
     pub renaming: Option<usize>,
     pub rename_buffer: String,
     pub voice_pick: Option<usize>,
+    pub context_menu: Option<usize>,
 }
 
 #[derive(gpui::IntoElement)]
@@ -104,9 +106,14 @@ fn tag_button(
     btn.child(label)
 }
 
-fn tag_action(
+#[derive(Clone, Copy, PartialEq)]
+enum TrackIcon {
+    Check,
+}
+
+fn icon_action(
     id: String,
-    label: &'static str,
+    icon: TrackIcon,
     handler: Option<std::rc::Rc<dyn Fn(TrackAction, &mut Window, &mut App)>>,
     action: TrackAction,
 ) -> gpui::Stateful<gpui::Div> {
@@ -121,9 +128,7 @@ fn tag_action(
         .w(px(14.0))
         .h(px(13.0))
         .rounded(px(3.0))
-        .text_size(px(8.0))
         .cursor_pointer()
-        .text_color(rgb(p.text_faint))
         .hover({
             let overlay = theme::alpha(p.border_base, p.overlay_a * 3.0);
             move |style| style.bg(overlay)
@@ -133,7 +138,99 @@ fn tag_action(
             h(action.clone(), window, cx);
         });
     }
-    btn.child(label)
+    let color = p.text_faint;
+    btn.child(
+        gpui::canvas(
+            move |b, _, _| b.size,
+            move |b, _, window, _cx| {
+                let w = b.size.width.as_f32();
+                let hgt = b.size.height.as_f32();
+                let s = hgt.min(9.0);
+                let x = b.origin.x.as_f32() + (w - s) / 2.0;
+                let y = b.origin.y.as_f32() + (hgt - s) / 2.0;
+                let c = gpui::rgb(color).into();
+                match icon {
+                    TrackIcon::Check => crate::icons::paint_check(window, x, y, s, c),
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+fn context_menu(
+    track_i: usize,
+    s: &TrackListState,
+    handler: Option<std::rc::Rc<dyn Fn(TrackAction, &mut Window, &mut App)>>,
+) -> impl IntoElement {
+    let p = theme::palette();
+    let top = TRACK_HEADER_H + (track_i as f32 + 1.0) * s.track_row_h + 2.0;
+    let has_other = s.tracks.len() > 1;
+    let mut menu = div()
+        .absolute()
+        .top(px(top))
+        .left(px(8.0))
+        .w(px(132.0))
+        .rounded(px(crate::theme::RADIUS_MD))
+        .border_1()
+        .border_color(theme::border())
+        .bg(rgb(p.popover))
+        .p(px(3.0))
+        .flex()
+        .flex_col()
+        .shadow(crate::theme::shadow_pop())
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    let items: Vec<(&'static str, String, TrackAction, bool)> = vec![
+        ("重命名", format!("ren{track_i}"), TrackAction::Rename(track_i), true),
+        (
+            "选择音色",
+            format!("vsel{track_i}"),
+            TrackAction::PickVoice(track_i),
+            true,
+        ),
+        (
+            "复制轨道",
+            format!("dup{track_i}"),
+            TrackAction::Duplicate(track_i),
+            true,
+        ),
+        (
+            "删除轨道",
+            format!("del{track_i}"),
+            TrackAction::Delete(track_i),
+            has_other,
+        ),
+    ];
+    for (label, id, action, enabled) in items {
+        let mut item = div()
+            .id(ElementId::Name(id.clone().into()))
+            .debug_selector(move || id.clone())
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(crate::theme::RADIUS_SM))
+            .text_size(px(11.0))
+            .cursor_pointer()
+            .text_color(rgb(p.text))
+            .hover({
+                let ov = theme::alpha(p.border_base, p.overlay_a * 3.0);
+                move |style| style.bg(ov)
+            })
+            .child(label);
+        if !enabled {
+            item = item.text_color(rgb(p.text_faint)).opacity(0.5);
+        }
+        if enabled && let Some(h) = handler.clone() {
+            item = item.on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                h(action.clone(), window, cx);
+            });
+        }
+        menu = menu.child(item);
+    }
+    menu
 }
 
 fn level_bar(
@@ -235,11 +332,11 @@ fn voice_menu(
         .rounded(px(6.0))
         .border_1()
         .border_color(theme::border())
-        .bg(rgb(p.panel))
+        .bg(rgb(p.popover))
         .p(px(3.0))
         .flex()
         .flex_col()
-        .shadow_sm()
+        .shadow(theme::shadow_pop())
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
@@ -331,7 +428,7 @@ impl RenderOnce for TrackList {
                         handler(TrackAction::Select(i), window, cx);
                     });
             }
-            let mut actions = div()
+            let actions = div()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -351,48 +448,19 @@ impl RenderOnce for TrackList {
                     0xfbbf24,
                     h.clone(),
                     TrackAction::ToggleSolo(i),
-                ))
-                .child(tag_action(
-                    format!("ren{i}"),
-                    "名",
-                    h.clone(),
-                    TrackAction::Rename(i),
-                ))
-                .child(
-                    tag_action(
-                        format!("vsel{i}"),
-                        "音",
-                        h.clone(),
-                        TrackAction::PickVoice(i),
-                    )
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                );
-            actions = actions.child(tag_action(
-                format!("dup{i}"),
-                "复",
-                h.clone(),
-                TrackAction::Duplicate(i),
-            ));
-            if s.tracks.len() > 1 {
-                actions = actions.child(tag_action(
-                    format!("del{i}"),
-                    "x",
-                    h.clone(),
-                    TrackAction::Delete(i),
                 ));
-            }
             let mut row = div()
                 .flex()
                 .flex_col()
-                .gap(px(3.0))
+                .gap(px(4.0))
                 .px(px(8.0))
-                .py(px(5.0))
+                .py(px(6.0))
                 .h(px(s.track_row_h))
                 .flex_shrink_0()
                 .border_b_1()
                 .border_color(theme::border())
                 .bg(if active {
-                    rgb(p.card_hi)
+                    theme::alpha(track.color, 0.10)
                 } else {
                     theme::alpha(0x000000, 0.0)
                 })
@@ -412,6 +480,7 @@ impl RenderOnce for TrackList {
                         .flex_row()
                         .items_center()
                         .gap(px(5.0))
+                        .font_features(theme::tabular())
                         .child(level_bar(i, track.level, h.clone()))
                         .child(
                             div()
@@ -456,9 +525,9 @@ impl RenderOnce for TrackList {
                                     format!("{}|", s.rename_buffer)
                                 }),
                         )
-                        .child(tag_action(
+                        .child(icon_action(
                             format!("renok{i}"),
-                            "ok",
+                            TrackIcon::Check,
                             h.clone(),
                             TrackAction::CommitRename,
                         )),
@@ -474,8 +543,8 @@ impl RenderOnce for TrackList {
             .flex_row()
             .items_center()
             .justify_center()
-            .gap(px(4.0))
-            .h(px(24.0))
+            .gap(px(5.0))
+            .h(px(26.0))
             .rounded(px(5.0))
             .border_1()
             .border_color(theme::border())
@@ -485,10 +554,20 @@ impl RenderOnce for TrackList {
                 move |style| style.bg(ov)
             })
             .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(rgb(p.text_faint))
-                    .child("+"),
+                gpui::canvas(
+                    move |b, _, _| b.size,
+                    move |b, _, window, _cx| {
+                        let w = b.size.width.as_f32();
+                        let h = b.size.height.as_f32();
+                        let s = 8.0;
+                        let x = b.origin.x.as_f32() + (w - s) / 2.0;
+                        let y = b.origin.y.as_f32() + (h - s) / 2.0;
+                        crate::icons::paint_plus(window, x, y, s, gpui::rgb(p.text_muted).into());
+                    },
+                )
+                .w(px(10.0))
+                .h(px(10.0))
+                .flex_shrink_0(),
             )
             .child(
                 div()
@@ -497,10 +576,26 @@ impl RenderOnce for TrackList {
                     .child("添加乐器"),
             )
             .child(
-                div()
-                    .text_size(px(7.0))
-                    .text_color(rgb(p.text_faint))
-                    .child("v"),
+                gpui::canvas(
+                    move |b, _, _| b.size,
+                    move |b, _, window, _cx| {
+                        let w = b.size.width.as_f32();
+                        let h = b.size.height.as_f32();
+                        let s = 6.0;
+                        let x = b.origin.x.as_f32() + (w - s) / 2.0;
+                        let y = b.origin.y.as_f32() + (h - s) / 2.0;
+                        crate::icons::paint_chevron_down(
+                            window,
+                            x,
+                            y,
+                            s,
+                            gpui::rgb(p.text_faint).into(),
+                        );
+                    },
+                )
+                .w(px(8.0))
+                .h(px(8.0))
+                .flex_shrink_0(),
             );
         if let Some(handler) = h.clone() {
             add_button = add_button
@@ -524,7 +619,8 @@ impl RenderOnce for TrackList {
                 .rounded(px(6.0))
                 .border_1()
                 .border_color(theme::border())
-                .bg(rgb(p.panel))
+                .bg(rgb(p.popover))
+                .shadow(theme::shadow_pop())
                 .p(px(3.0))
                 .flex()
                 .flex_col()
@@ -566,6 +662,8 @@ impl RenderOnce for TrackList {
             }
             add_area = add_area.child(menu);
         }
+        let root_bounds: std::rc::Rc<std::cell::RefCell<Option<gpui::Bounds<gpui::Pixels>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
         let mut root = div()
             .flex()
             .flex_col()
@@ -578,6 +676,19 @@ impl RenderOnce for TrackList {
             .border_r_1()
             .border_color(theme::border())
             .child(
+                gpui::canvas(
+                    {
+                        let root_bounds = root_bounds.clone();
+                        move |b, _, _| {
+                            *root_bounds.borrow_mut() = Some(b);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
                 div()
                     .flex()
                     .flex_row()
@@ -585,18 +696,18 @@ impl RenderOnce for TrackList {
                     .justify_between()
                     .h(px(TRACK_HEADER_H))
                     .flex_shrink_0()
-                    .px(px(10.0))
+                    .px(px(theme::SPACE_3))
                     .border_b_1()
                     .border_color(theme::border())
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .text_size(px(10.0))
                             .text_color(rgb(p.text_faint))
                             .child("轨道"),
                     )
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .text_size(px(10.0))
                             .text_color(rgb(p.text_faint))
                             .child("音量"),
                     ),
@@ -607,6 +718,33 @@ impl RenderOnce for TrackList {
             if pick < s.tracks.len() {
                 root = root.child(voice_menu(pick, &s, h.clone()));
             }
+        }
+        if let Some(cmi) = s.context_menu {
+            if cmi < s.tracks.len() {
+                root = root.child(context_menu(cmi, &s, h.clone()));
+            }
+        }
+        if let Some(h) = h.clone() {
+            let row_h = s.track_row_h;
+            let n = s.tracks.len();
+            let bounds = root_bounds.clone();
+            root = root.capture_any_mouse_down(move |event, window, cx| {
+                if event.button != gpui::MouseButton::Right {
+                    return;
+                }
+                let b = bounds.borrow();
+                let Some(b) = *b else { return };
+                let x = event.position.x.as_f32() - b.origin.x.as_f32();
+                let y = event.position.y.as_f32() - b.origin.y.as_f32();
+                if x < 0.0 || x >= TRACK_PANEL_W || y < TRACK_HEADER_H {
+                    return;
+                }
+                let i = ((y - TRACK_HEADER_H) / row_h.max(1.0)).floor() as usize;
+                if i < n {
+                    cx.stop_propagation();
+                    h(TrackAction::OpenContextMenu(i), window, cx);
+                }
+            });
         }
         root
     }
@@ -632,7 +770,7 @@ mod tests {
     #[test]
     fn panel_width_matches_old_project() {
         assert_eq!(TRACK_PANEL_W, 200.0);
-        assert_eq!(TRACK_HEADER_H, 22.0);
+        assert_eq!(TRACK_HEADER_H, 26.0);
     }
     #[test]
     fn actions_carry_index() {
@@ -651,6 +789,7 @@ mod tests {
             renaming: None,
             rename_buffer: String::new(),
             voice_pick: None,
+            context_menu: None,
         };
         assert_eq!(s.tracks.len(), 2);
         assert_eq!(s.selected, 1);
