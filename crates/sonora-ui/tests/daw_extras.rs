@@ -149,11 +149,19 @@ fn group_drag_moves_every_selected_note(cx: &mut gpui::TestAppContext) {
     );
 }
 
+fn open_track_menu(cx: &mut VisualTestContext, app: &Entity<SonoraApp>, i: usize) {
+    cx.update(|_window, app_cx| {
+        app.update(app_cx, |this, cx| this.debug_open_track_context_menu(i, cx));
+    });
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn duplicate_track_copies_notes_and_selects_it(cx: &mut gpui::TestAppContext) {
     let (app, cx) = example_setup(cx);
     let before_tracks = cx.read_entity(&app, |a, _| a.debug_track_count());
     let notes = cx.read_entity(&app, |a, _| a.debug_note_count());
+    open_track_menu(cx, &app, 0);
     click_element(cx, "dup0");
     assert_eq!(
         cx.read_entity(&app, |a, _| a.debug_track_count()),

@@ -19,6 +19,13 @@ fn click_element(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
+fn open_track_menu(cx: &mut VisualTestContext, app: &Entity<SonoraApp>, i: usize) {
+    cx.update(|_window, app_cx| {
+        app.update(app_cx, |this, cx| this.debug_open_track_context_menu(i, cx));
+    });
+    cx.run_until_parked();
+}
+
 fn type_text(cx: &mut VisualTestContext, text: &str) {
     let keys: Vec<String> = text.chars().map(|c| c.to_string()).collect();
     cx.simulate_keystrokes(&keys.join(" "));
@@ -42,6 +49,7 @@ fn rename_fills_buffer_and_commits_on_enter(cx: &mut gpui::TestAppContext) {
     let before = cx
         .read_entity(&app, |a, _| a.debug_track_name(0))
         .expect("示例工程应有轨道");
+    open_track_menu(cx, &app, 0);
     click_element(cx, "ren0");
     assert_eq!(cx.read_entity(&app, |a, _| a.debug_renaming()), Some(0));
     assert_eq!(
@@ -70,6 +78,7 @@ fn rename_fills_buffer_and_commits_on_enter(cx: &mut gpui::TestAppContext) {
 fn rename_cancels_on_escape(cx: &mut gpui::TestAppContext) {
     let (app, cx) = setup(cx);
     let before = cx.read_entity(&app, |a, _| a.debug_track_name(0)).unwrap();
+    open_track_menu(cx, &app, 0);
     click_element(cx, "ren0");
     clear_buffer(cx, &app);
     type_text(cx, "不要了");
@@ -87,6 +96,7 @@ fn rename_cancels_on_escape(cx: &mut gpui::TestAppContext) {
 fn rename_can_be_undone(cx: &mut gpui::TestAppContext) {
     let (app, cx) = setup(cx);
     let before = cx.read_entity(&app, |a, _| a.debug_track_name(0)).unwrap();
+    open_track_menu(cx, &app, 0);
     click_element(cx, "ren0");
     clear_buffer(cx, &app);
     type_text(cx, "临时名字");

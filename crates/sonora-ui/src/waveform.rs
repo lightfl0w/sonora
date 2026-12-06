@@ -122,7 +122,8 @@ impl RenderOnce for Waveform {
             .debug_selector(|| "wave-sidebar".into())
             .flex()
             .flex_col()
-            .w(px(WAVE_SIDEBAR_W))
+            .w_full()
+            .h_full()
             .flex_shrink_0()
             .bg(rgb(p.panel))
             .border_r_1()
@@ -133,13 +134,13 @@ impl RenderOnce for Waveform {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(px(10.0))
-                    .pt(px(8.0))
+                    .px(px(theme::SPACE_3))
+                    .pt(px(theme::SPACE_2))
                     .child(
                         div()
                             .text_size(px(FONT_XS))
                             .text_color(rgb(p.text_faint))
-                            .child("波形"),
+                            .child("输出"),
                     )
                     .child(
                         div()
@@ -156,8 +157,9 @@ impl RenderOnce for Waveform {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(px(10.0))
+                    .px(px(theme::SPACE_3))
                     .pt(px(2.0))
+                    .font_features(theme::tabular())
                     .text_size(px(FONT_XS))
                     .text_color(rgb(p.text_muted))
                     .child(format!("第 {} 小节", s.bar.max(1)))
@@ -168,16 +170,17 @@ impl RenderOnce for Waveform {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .my(px(8.0))
+                    .mx(px(theme::SPACE_3))
+                    .my(px(theme::SPACE_2))
                     .child(scope.size_full()),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
-                    .px(px(10.0))
-                    .pb(px(10.0))
+                    .gap(px(theme::SPACE_1))
+                    .px(px(theme::SPACE_3))
+                    .pb(px(theme::SPACE_2))
                     .child(
                         div().h(px(3.0)).w_full().rounded(px(1.5)).bg(track).child(
                             div()
@@ -186,16 +189,6 @@ impl RenderOnce for Waveform {
                                 .rounded(px(1.5))
                                 .bg(accent),
                         ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(FONT_XS))
-                            .text_color(rgb(p.text_faint))
-                            .child(format!(
-                                "{:.0}% {} 小节",
-                                progress * 100.0,
-                                s.total_bars.max(1)
-                            )),
                     ),
             )
     }

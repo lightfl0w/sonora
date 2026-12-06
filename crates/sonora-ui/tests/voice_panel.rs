@@ -22,6 +22,13 @@ fn click_element(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
+fn open_track_menu(cx: &mut VisualTestContext, app: &Entity<SonoraApp>, i: usize) {
+    cx.update(|_window, app_cx| {
+        app.update(app_cx, |this, cx| this.debug_open_track_context_menu(i, cx));
+    });
+    cx.run_until_parked();
+}
+
 fn click_at_fraction(cx: &mut VisualTestContext, selector: &'static str, t: f32) {
     let b = bounds_of(cx, selector);
     let target = point(
@@ -220,6 +227,7 @@ fn deleting_user_voice_remaps_tracks(cx: &mut gpui::TestAppContext) {
     click_element(cx, "pv-new");
     let id = cx.read_entity(&app, |a, _| a.debug_voice_edit()).unwrap();
     click_element(cx, "voice-close");
+    open_track_menu(cx, &app, 0);
     click_element(cx, "vsel0");
     click_element(cx, "voice-menu-0-100");
     assert_eq!(

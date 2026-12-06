@@ -69,7 +69,7 @@ impl Toolbar {
 
 fn field_label(text: &'static str) -> impl IntoElement {
     div()
-        .text_size(px(9.5))
+        .text_size(px(10.0))
         .text_color(rgb(theme::palette().text_faint))
         .child(text)
 }
@@ -87,6 +87,17 @@ fn group(children: impl IntoElement) -> impl IntoElement {
             theme::palette().border_a * 1.2,
         ))
         .child(children)
+}
+
+fn vline() -> gpui::Div {
+    div()
+        .w(px(1.0))
+        .h(px(18.0))
+        .flex_shrink_0()
+        .bg(theme::alpha(
+            theme::palette().border_base,
+            theme::palette().border_a * 1.6,
+        ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -232,11 +243,25 @@ fn dropdown_field(
         })
         .child(div().truncate().child(label))
         .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(7.5))
-                .text_color(rgb(p.text_faint))
-                .child(if open { "^" } else { "v" }),
+            gpui::canvas(
+                move |b, _, _| b.size,
+                move |b, _, window, _cx| {
+                    let w = b.size.width.as_f32();
+                    let h = b.size.height.as_f32();
+                    let s = 7.0;
+                    let x = b.origin.x.as_f32() + (w - s) / 2.0;
+                    let y = b.origin.y.as_f32() + (h - s) / 2.0;
+                    let c = gpui::rgb(p.text_faint).into();
+                    if open {
+                        crate::icons::paint_chevron_up(window, x, y, s, c);
+                    } else {
+                        crate::icons::paint_chevron_down(window, x, y, s, c);
+                    }
+                },
+            )
+            .w(px(10.0))
+            .h(px(10.0))
+            .flex_shrink_0(),
         );
     if let Some(h) = handler.clone() {
         head = head
@@ -260,7 +285,7 @@ fn dropdown_field(
         .border_1()
         .border_color(theme::alpha(p.border_base, p.border_a * 4.0))
         .bg(rgb(p.popover))
-        .shadow_lg()
+        .shadow(theme::shadow_pop())
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
     for (i, opt) in options.into_iter().enumerate() {
         let is_selected = i == selected;
@@ -349,6 +374,7 @@ impl RenderOnce for Toolbar {
         );
         let mut bpm_field = div()
             .id(ElementId::Name("tb-bpm".into()))
+            .font_features(theme::tabular())
             .flex()
             .items_center()
             .justify_center()
@@ -452,159 +478,166 @@ impl RenderOnce for Toolbar {
                     handler(ToolbarAction::ToggleLoop, window, cx);
                 });
         }
-        let root =
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(14.0))
-                .px(px(12.0))
-                .h(px(TOOLBAR_H))
-                .flex_shrink_0()
-                .border_b_1()
-                .border_color(theme::border())
-                .bg(rgb(p.panel))
-                .id(ElementId::Name("toolbar".into()))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(group(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(2.0))
-                                .child(play_btn)
-                                .child(rewind_btn),
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(4.0))
-                                .child(field_label("BPM"))
-                                .child(bpm_field),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(div().w(px(5.0)).h(px(5.0)).rounded(px(3.0)).bg(
-                                    if s.playing {
+        let root = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .px(px(12.0))
+            .h(px(TOOLBAR_H))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(theme::border())
+            .bg(rgb(p.panel))
+            .id(ElementId::Name("toolbar".into()))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(group(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(2.0))
+                            .child(play_btn)
+                            .child(rewind_btn),
+                    ))
+                    .child(vline())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(field_label("BPM"))
+                            .child(bpm_field),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded(px(3.0))
+                                    .bg(if s.playing {
                                         rgb(p.live)
                                     } else {
                                         rgb(p.text_faint)
-                                    },
-                                ))
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(rgb(p.text_faint))
-                                        .child(if s.playing { "播放" } else { "待机" }),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(field_label("网格"))
-                        .child(dropdown_field(
-                            "tb-grid",
-                            s.grid_label.clone(),
-                            76.0,
-                            GRID_OPTIONS.iter().map(|g| grid_label(*g)).collect(),
-                            GRID_OPTIONS
-                                .iter()
-                                .position(|g| (g - s.grid_beats).abs() < 1e-6)
-                                .unwrap_or(0),
-                            s.open_dropdown == Some(Dropdown::Grid),
-                            h.clone(),
-                            Dropdown::Grid,
-                            ToolbarAction::PickGrid,
-                        ))
-                        .child(field_label("调"))
-                        .child(dropdown_field(
-                            "tb-root",
-                            s.root_label.clone(),
-                            62.0,
-                            NOTE_NAMES.iter().map(|n| n.to_string()).collect(),
-                            s.root_index,
-                            s.open_dropdown == Some(Dropdown::Root),
-                            h.clone(),
-                            Dropdown::Root,
-                            ToolbarAction::PickRoot,
-                        ))
-                        .child(field_label("音阶"))
-                        .child(dropdown_field(
-                            "tb-mode",
-                            s.mode_label.clone(),
-                            96.0,
-                            sonora_core::Mode::ALL
-                                .iter()
-                                .map(|m| m.label().to_string())
-                                .collect(),
-                            s.mode_index,
-                            s.open_dropdown == Some(Dropdown::Mode),
-                            h.clone(),
-                            Dropdown::Mode,
-                            ToolbarAction::PickMode,
-                        ))
-                        .child(field_label("行高"))
-                        .child(group(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(1.0))
-                                .child(smaller)
-                                .child(
-                                    div()
-                                        .w(px(28.0))
-                                        .text_size(px(9.5))
-                                        .text_color(rgb(p.text_muted))
-                                        .child(format!("{:.0}", s.row_h)),
-                                )
-                                .child(bigger),
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(rgb(p.text_faint))
-                                        .child("调内吸附"),
-                                )
-                                .child(snap_switch),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(rgb(p.text_faint))
-                                        .child("循环"),
-                                )
-                                .child(loop_switch),
-                        ),
-                );
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(p.text_faint))
+                                    .child(if s.playing { "播放" } else { "待机" }),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(field_label("网格"))
+                    .child(dropdown_field(
+                        "tb-grid",
+                        s.grid_label.clone(),
+                        76.0,
+                        GRID_OPTIONS.iter().map(|g| grid_label(*g)).collect(),
+                        GRID_OPTIONS
+                            .iter()
+                            .position(|g| (g - s.grid_beats).abs() < 1e-6)
+                            .unwrap_or(0),
+                        s.open_dropdown == Some(Dropdown::Grid),
+                        h.clone(),
+                        Dropdown::Grid,
+                        ToolbarAction::PickGrid,
+                    ))
+                    .child(field_label("调"))
+                    .child(dropdown_field(
+                        "tb-root",
+                        s.root_label.clone(),
+                        62.0,
+                        NOTE_NAMES.iter().map(|n| n.to_string()).collect(),
+                        s.root_index,
+                        s.open_dropdown == Some(Dropdown::Root),
+                        h.clone(),
+                        Dropdown::Root,
+                        ToolbarAction::PickRoot,
+                    ))
+                    .child(field_label("音阶"))
+                    .child(dropdown_field(
+                        "tb-mode",
+                        s.mode_label.clone(),
+                        96.0,
+                        sonora_core::Mode::ALL
+                            .iter()
+                            .map(|m| m.label().to_string())
+                            .collect(),
+                        s.mode_index,
+                        s.open_dropdown == Some(Dropdown::Mode),
+                        h.clone(),
+                        Dropdown::Mode,
+                        ToolbarAction::PickMode,
+                    ))
+                    .child(vline())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(p.text_faint))
+                                    .child("调内吸附"),
+                            )
+                            .child(snap_switch),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(p.text_faint))
+                                    .child("循环"),
+                            )
+                            .child(loop_switch),
+                    )
+                    .child(vline())
+                    .child(field_label("行高"))
+                    .child(group(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(1.0))
+                            .child(smaller)
+                            .child(
+                                div()
+                                    .w(px(28.0))
+                                    .font_features(theme::tabular())
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(p.text_muted))
+                                    .child(format!("{:.0}", s.row_h)),
+                            )
+                            .child(bigger),
+                    )),
+        );
         root
     }
 }
